@@ -2,15 +2,16 @@ name: ssh output
 
 # Compares how SSH output appears on GitHub Actions and on CircleCI.
 # The SSH server runs inside the job on 127.0.0.1, so no secrets or remote host are needed.
+# Cases that can hang have their own job, because a hang stops the rest of the job on CircleCI.
 on:
   push:
     branches: [ssh-output]
   workflow_dispatch:
 
 jobs:
-  ssh_output:
+  core_checkout_v6:
     runs-on: ubuntu-22.04
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
 
@@ -29,7 +30,7 @@ jobs:
         continue-on-error: true
         run: |
           ssh -F "$HOME/ssh-output/config" target 'echo CASE1-remote-stdout; echo CASE1-remote-stderr >&2'
-          echo "CASE1-local-end"
+          echo CASE1-local-end
 
       - name: 2 ssh with a heredoc
         timeout-minutes: 1
@@ -38,35 +39,21 @@ jobs:
           ssh -F "$HOME/ssh-output/config" target bash -s <<'REMOTE'
           echo CASE2-remote-stdout
           REMOTE
-          echo "CASE2-local-end"
+          echo CASE2-local-end
 
-      - name: 3 ssh with no command, waits for stdin
+      - name: 5 slow remote command
         timeout-minutes: 1
         continue-on-error: true
         run: |
-          ssh -F "$HOME/ssh-output/config" target
-          echo "CASE3-local-end"
+          ssh -F "$HOME/ssh-output/config" target 'for i in 1 2 3 4; do echo CASE5-tick-$i; sleep 3; done'
+          echo CASE5-local-end
 
-      - name: 4 ssh -tt with a command
-        timeout-minutes: 1
-        continue-on-error: true
-        run: |
-          ssh -tt -F "$HOME/ssh-output/config" target 'echo CASE4-remote-start; sleep 5; echo CASE4-remote-end'
-          echo "CASE4-local-end"
-
-      - name: 5 slow remote command, output over 20 seconds
-        timeout-minutes: 1
-        continue-on-error: true
-        run: |
-          ssh -F "$HOME/ssh-output/config" target 'for i in 1 2 3 4; do echo CASE5-tick-$i; sleep 5; done'
-          echo "CASE5-local-end"
-
-      - name: 6 remote command in the background, output to a file
+      - name: 6 remote command in the background
         timeout-minutes: 1
         continue-on-error: true
         run: |
           ssh -F "$HOME/ssh-output/config" target 'nohup sh -c "sleep 2; echo CASE6-remote-late" >/tmp/case6.log 2>&1 </dev/null &'
-          echo "CASE6-local-end"
+          echo CASE6-local-end
 
       - name: 7 output that contains a masked value
         timeout-minutes: 1
@@ -74,4 +61,164 @@ jobs:
         run: |
           echo "::add-mask::CASE7-masked"
           ssh -F "$HOME/ssh-output/config" target 'echo before CASE7-masked after'
-          echo "CASE7-local-end"
+          echo CASE7-local-end
+
+      - name: 8 ssh with no command and stdin from /dev/null
+        timeout-minutes: 1
+        continue-on-error: true
+        run: |
+          ssh -F "$HOME/ssh-output/config" target </dev/null || echo "exit code $?"
+          echo CASE8-local-end
+
+      - name: 9 local background process prints late
+        timeout-minutes: 1
+        continue-on-error: true
+        run: |
+          (ssh -F "$HOME/ssh-output/config" target 'sleep 6; echo CASE9-remote-late') &
+          echo CASE9-local-end
+
+  core_checkout_v4:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start a local SSH server
+        run: bash ssh-output/start-sshd.sh
+
+      - name: 0 What stdin looks like
+        timeout-minutes: 1
+        continue-on-error: true
+        run: |
+          if [ -t 0 ]; then echo "stdin is a terminal"; else echo "stdin is not a terminal"; fi
+          echo "bytes read from stdin: $(wc -c)"
+
+      - name: 1 ssh with a command
+        timeout-minutes: 1
+        continue-on-error: true
+        run: |
+          ssh -F "$HOME/ssh-output/config" target 'echo CASE1-remote-stdout; echo CASE1-remote-stderr >&2'
+          echo CASE1-local-end
+
+      - name: 2 ssh with a heredoc
+        timeout-minutes: 1
+        continue-on-error: true
+        run: |
+          ssh -F "$HOME/ssh-output/config" target bash -s <<'REMOTE'
+          echo CASE2-remote-stdout
+          REMOTE
+          echo CASE2-local-end
+
+      - name: 5 slow remote command
+        timeout-minutes: 1
+        continue-on-error: true
+        run: |
+          ssh -F "$HOME/ssh-output/config" target 'for i in 1 2 3 4; do echo CASE5-tick-$i; sleep 3; done'
+          echo CASE5-local-end
+
+      - name: 6 remote command in the background
+        timeout-minutes: 1
+        continue-on-error: true
+        run: |
+          ssh -F "$HOME/ssh-output/config" target 'nohup sh -c "sleep 2; echo CASE6-remote-late" >/tmp/case6.log 2>&1 </dev/null &'
+          echo CASE6-local-end
+
+      - name: 7 output that contains a masked value
+        timeout-minutes: 1
+        continue-on-error: true
+        run: |
+          echo "::add-mask::CASE7-masked"
+          ssh -F "$HOME/ssh-output/config" target 'echo before CASE7-masked after'
+          echo CASE7-local-end
+
+      - name: 8 ssh with no command and stdin from /dev/null
+        timeout-minutes: 1
+        continue-on-error: true
+        run: |
+          ssh -F "$HOME/ssh-output/config" target </dev/null || echo "exit code $?"
+          echo CASE8-local-end
+
+      - name: 9 local background process prints late
+        timeout-minutes: 1
+        continue-on-error: true
+        run: |
+          (ssh -F "$HOME/ssh-output/config" target 'sleep 6; echo CASE9-remote-late') &
+          echo CASE9-local-end
+
+  no_command:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Start a local SSH server
+        run: bash ssh-output/start-sshd.sh
+
+      - name: 3 ssh with no command
+        timeout-minutes: 1
+        continue-on-error: true
+        run: |
+          ssh -F "$HOME/ssh-output/config" target
+          echo CASE3-local-end
+
+  tty:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Start a local SSH server
+        run: bash ssh-output/start-sshd.sh
+
+      - name: 4a ssh -tt with a command
+        timeout-minutes: 1
+        continue-on-error: true
+        run: |
+          ssh -F "$HOME/ssh-output/config" -tt target 'echo CASE4a-remote-start; sleep 3; echo CASE4a-remote-end'
+          echo CASE4a-local-end
+
+      - name: 4b ssh -t with a command
+        timeout-minutes: 1
+        continue-on-error: true
+        run: |
+          ssh -F "$HOME/ssh-output/config" -t target 'echo CASE4b-remote-start; sleep 3; echo CASE4b-remote-end'
+          echo CASE4b-local-end
+
+      - name: 4c ssh -tt with a remote command that reads stdin
+        timeout-minutes: 1
+        continue-on-error: true
+        run: |
+          ssh -F "$HOME/ssh-output/config" -tt target 'echo CASE4c-remote-start; cat; echo CASE4c-remote-end'
+          echo CASE4c-local-end
+
+  ssh_action:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Start a local SSH server
+        run: bash ssh-output/start-sshd.sh
+
+      - name: Export the throwaway key
+        id: key
+        run: |
+          {
+            echo "key<<KEY_END"
+            cat "$HOME/ssh-output/user_key"
+            echo "KEY_END"
+            echo "user=$(id -un)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: 10 appleboy/ssh-action
+        uses: appleboy/ssh-action@v1
+        timeout-minutes: 2
+        continue-on-error: true
+        with:
+          host: 127.0.0.1
+          port: 2222
+          username: ${{ steps.key.outputs.user }}
+          key: ${{ steps.key.outputs.key }}
+          script: |
+            echo CASE10-remote-stdout
+            echo CASE10-remote-stderr >&2

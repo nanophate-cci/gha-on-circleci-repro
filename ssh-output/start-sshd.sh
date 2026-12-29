@@ -40,5 +40,5 @@ Host target
 CONF
 
 /usr/sbin/sshd -f "$dir/sshd_config" -E "$dir/sshd.log"
-ssh -F "$dir/config" target true || { cat "$dir/sshd.log"; exit 1; }
+ssh -F "$dir/config" target true </dev/null || { cat "$dir/sshd.log"; exit 1; }
 echo "SSH server is ready"
